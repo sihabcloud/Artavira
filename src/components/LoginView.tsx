@@ -103,11 +103,11 @@ export function LoginView({ onAnggotaSuccess, onAdminSuccess }: LoginViewProps) 
       <div className="w-full max-w-md">
         {/* Brand Header */}
         <div className="text-center mb-7">
-          <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-white border border-slate-200/80 shadow-elevated p-2.5 mb-4">
+          <div className="inline-flex items-center justify-center w-24 h-24 mb-3">
             <img
               src="/logo-arthavira.png"
               alt="Logo Arthavira XV"
-              className="w-full h-full object-contain rounded-xl"
+              className="w-full h-full object-contain"
             />
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-navy">
