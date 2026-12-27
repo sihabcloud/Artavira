@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Award,
   Bell,
@@ -140,6 +140,28 @@ export function AdminView({
   const [section, setSection] = useState<AdminSection>('ringkasan');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const lastSyncRef = useRef<number>(0);
+
+  useEffect(() => {
+    const syncSilent = async () => {
+      const now = Date.now();
+      if (now - lastSyncRef.current < 4000) return;
+      lastSyncRef.current = now;
+      try {
+        const next = await callApi('admin', { password });
+        onDataUpdate(next);
+      } catch {
+        // Diamkan error latar belakang
+      }
+    };
+    void syncSilent();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void syncSilent();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [password]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Confirm modal state (replaces window.confirm)

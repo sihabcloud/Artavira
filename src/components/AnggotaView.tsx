@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CalendarCheck,
   Camera,
@@ -111,6 +111,41 @@ export function AnggotaView({
   const [kodeMap, setKodeMap] = useState<Record<string, string>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const lastSyncRef = useRef<number>(0);
+
+  // Auto-refresh saat PWA dibuka atau kembali ke layar depan agar kegiatan baru langsung muncul
+  useEffect(() => {
+    const syncSilent = async () => {
+      const now = Date.now();
+      if (now - lastSyncRef.current < 4000) return;
+      lastSyncRef.current = now;
+      try {
+        const next = await callApi('masuk', { nim, pin });
+        onDataUpdate(next);
+      } catch {
+        // Diamkan error latar belakang agar tidak mengganggu tampilan saat offline sesaat
+      }
+    };
+
+    void syncSilent();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncSilent();
+      }
+    };
+    const onFocus = () => {
+      void syncSilent();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nim, pin]);
 
   // Filter & Search kegiatan
   const [searchQuery, setSearchQuery] = useState('');
