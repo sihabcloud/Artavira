@@ -1,6 +1,7 @@
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Award,
+  Bell,
   CalendarPlus,
   Check,
   ClipboardCopy,
@@ -170,6 +171,7 @@ export function AdminView({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [uploadingMateriId, setUploadingMateriId] = useState<string | null>(null);
   const [deletingMateriId, setDeletingMateriId] = useState<string | null>(null);
+  const [testingPush, setTestingPush] = useState(false);
   const [materiPreview, setMateriPreview] = useState<MateriPreviewTarget | null>(null);
 
   // Daftar hadir modal state
@@ -441,6 +443,38 @@ export function AdminView({
       );
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    try {
+      const res = await callApi('testPush', { password });
+      if (!res.configured) {
+        showNotice('error', res.last_error || 'VAPID belum diatur di Secrets Supabase.');
+      } else if (res.total_subs === 0) {
+        showNotice(
+          'error',
+          'Belum ada perangkat yang terdaftar. Klik "Aktifkan Notifikasi" dulu di dashboard Anggota.'
+        );
+      } else if (res.sent > 0) {
+        showNotice(
+          'success',
+          `Tes notifikasi terkirim ke ${res.sent}/${res.total_subs} perangkat!`
+        );
+      } else {
+        showNotice(
+          'error',
+          `Gagal kirim ke ${res.failed}/${res.total_subs} perangkat. Error: ${res.last_error || 'tidak diketahui'}`
+        );
+      }
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof ApiError ? err.message : 'Gagal mengirim tes notifikasi.'
+      );
+    } finally {
+      setTestingPush(false);
     }
   };
 
@@ -1116,9 +1150,24 @@ export function AdminView({
               </form>
 
               <div className="space-y-3">
-                <h2 className="text-sm font-bold text-navy">
-                  Daftar Kegiatan ({data.kegiatan.length})
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-navy">
+                    Daftar Kegiatan ({data.kegiatan.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestPush()}
+                    disabled={testingPush}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-gold/40 bg-gold-soft px-3 py-1.5 text-xs font-semibold text-navy transition-colors hover:bg-gold hover:text-navy-dark disabled:opacity-50"
+                  >
+                    {testingPush ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Bell className="h-3.5 w-3.5" />
+                    )}
+                    <span>Kirim Tes Notifikasi</span>
+                  </button>
+                </div>
 
                 {data.kegiatan.length === 0 ? (
                   <div className="card-surface p-8 text-center text-sm text-slate-500">

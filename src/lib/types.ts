@@ -225,6 +225,7 @@ export type ApiAction =
   | 'getVapidPublicKey'
   | 'subscribePush'
   | 'unsubscribePush'
+  | 'testPush'
   | 'setAvatar'
   | 'uploadAvatar';
 
@@ -301,6 +302,16 @@ export interface ApiActionMap {
   unsubscribePush: {
     req: { endpoint: string };
     res: { ok: true };
+  };
+  testPush: {
+    req: { password: string };
+    res: {
+      configured: boolean;
+      total_subs: number;
+      sent: number;
+      failed: number;
+      last_error?: string;
+    };
   };
   setAvatar: {
     req: { nim: string; pin: string; avatar_url: string | null };

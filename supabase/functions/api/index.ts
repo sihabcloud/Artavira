@@ -66,58 +66,277 @@ function extractStoragePath(publicUrl: string): string | null {
   return decodeURIComponent(publicUrl.slice(idx + marker.length));
 }
 
+function uint8ToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToUint8(input: string): Uint8Array {
+  const padded = input
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function concatBytes(...arrays: Uint8Array[]): Uint8Array {
+  const total = arrays.reduce((acc, a) => acc + a.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+async function hmacSha256(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyBytes as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, data as BufferSource);
+  return new Uint8Array(sig);
+}
+
+async function createVapidJwt(
+  audience: string,
+  subject: string,
+  publicKeyB64: string,
+  privateKeyB64: string,
+): Promise<string> {
+  const pubBytes = base64UrlToUint8(publicKeyB64);
+  if (pubBytes.length !== 65 || pubBytes[0] !== 0x04) {
+    throw new Error("VAPID_PUBLIC_KEY bukan P-256 uncompressed 65-byte yang valid.");
+  }
+  const jwk: JsonWebKey = {
+    kty: "EC",
+    crv: "P-256",
+    x: uint8ToBase64Url(pubBytes.slice(1, 33)),
+    y: uint8ToBase64Url(pubBytes.slice(33, 65)),
+    d: privateKeyB64,
+    ext: true,
+  };
+  const signingKey = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["sign"],
+  );
+  const enc = new TextEncoder();
+  const headerB64 = uint8ToBase64Url(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+  const payloadB64 = uint8ToBase64Url(
+    enc.encode(JSON.stringify({ aud: audience, exp, sub: subject })),
+  );
+  const unsigned = `${headerB64}.${payloadB64}`;
+  const sig = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    signingKey,
+    enc.encode(unsigned),
+  );
+  return `${unsigned}.${uint8ToBase64Url(new Uint8Array(sig))}`;
+}
+
+async function encryptWebPushPayload(
+  plaintext: string,
+  uaPublicB64: string,
+  authSecretB64: string,
+): Promise<Uint8Array> {
+  const uaPublicBytes = base64UrlToUint8(uaPublicB64);
+  const authSecret = base64UrlToUint8(authSecretB64);
+  if (uaPublicBytes.length !== 65 || uaPublicBytes[0] !== 0x04) {
+    throw new Error("Subscription p256dh tidak valid.");
+  }
+
+  const uaPublicKey = await crypto.subtle.importKey(
+    "raw",
+    uaPublicBytes as BufferSource,
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+
+  const asKeyPair = await crypto.subtle.generateKey(
+    { name: "ECDH", namedCurve: "P-256" },
+    true,
+    ["deriveBits"],
+  );
+  const asPublicBytes = new Uint8Array(
+    await crypto.subtle.exportKey("raw", asKeyPair.publicKey),
+  );
+  const ecdhSecret = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "ECDH", public: uaPublicKey },
+      asKeyPair.privateKey,
+      256,
+    ),
+  );
+
+  const enc = new TextEncoder();
+  const salt = new Uint8Array(16);
+  crypto.getRandomValues(salt);
+
+  // RFC 8291 key derivation
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const keyInfo = concatBytes(
+    enc.encode("WebPush: info\0"),
+    uaPublicBytes,
+    asPublicBytes,
+    new Uint8Array([1]),
+  );
+  const ikm = await hmacSha256(prkKey, keyInfo);
+
+  const prk = await hmacSha256(salt, ikm);
+  const cekFull = await hmacSha256(
+    prk,
+    concatBytes(enc.encode("Content-Encoding: aes128gcm\0"), new Uint8Array([1])),
+  );
+  const nonceFull = await hmacSha256(
+    prk,
+    concatBytes(enc.encode("Content-Encoding: nonce\0"), new Uint8Array([1])),
+  );
+  const cek = cekFull.slice(0, 16);
+  const nonce = nonceFull.slice(0, 12);
+
+  const aesKey = await crypto.subtle.importKey(
+    "raw",
+    cek as BufferSource,
+    { name: "AES-GCM" },
+    false,
+    ["encrypt"],
+  );
+  const paddedPlaintext = concatBytes(enc.encode(plaintext), new Uint8Array([2]));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: nonce as BufferSource },
+      aesKey,
+      paddedPlaintext as BufferSource,
+    ),
+  );
+
+  const header = new Uint8Array(16 + 4 + 1 + asPublicBytes.length);
+  header.set(salt, 0);
+  const view = new DataView(header.buffer);
+  view.setUint32(16, 4096, false);
+  header[20] = asPublicBytes.length;
+  header.set(asPublicBytes, 21);
+
+  return concatBytes(header, ciphertext);
+}
+
 async function sendPushNotificationToAll(
   sb: SupabaseClient,
   payload: { title: string; body: string; url: string },
-): Promise<{ configured: boolean; sent: number }> {
+): Promise<{
+  configured: boolean;
+  total_subs: number;
+  sent: number;
+  failed: number;
+  last_error?: string;
+}> {
   if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
-    return { configured: false, sent: 0 };
+    return {
+      configured: false,
+      total_subs: 0,
+      sent: 0,
+      failed: 0,
+      last_error: "VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY belum diatur di Secrets.",
+    };
   }
 
-  try {
-    const { data: subs, error } = await sb
-      .from("push_subscriptions")
-      .select("id, endpoint, p256dh, auth");
+  const { data: subs, error } = await sb
+    .from("push_subscriptions")
+    .select("id, endpoint, p256dh, auth");
 
-    if (error || !subs || subs.length === 0) {
-      return { configured: true, sent: 0 };
-    }
+  if (error) {
+    return {
+      configured: true,
+      total_subs: 0,
+      sent: 0,
+      failed: 0,
+      last_error: error.message,
+    };
+  }
+  if (!subs || subs.length === 0) {
+    return { configured: true, total_subs: 0, sent: 0, failed: 0 };
+  }
 
-    const webpushMod = await import("npm:web-push@3");
-    const webpush = webpushMod.default ?? webpushMod;
-    webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+  const bodyStr = JSON.stringify(payload);
+  let sent = 0;
+  let failed = 0;
+  let lastError: string | undefined;
+  const staleIds: string[] = [];
 
-    const bodyStr = JSON.stringify(payload);
-    let sent = 0;
-    const staleIds: string[] = [];
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        const endpointUrl = new URL(sub.endpoint);
+        const audience = `${endpointUrl.protocol}//${endpointUrl.host}`;
+        const jwt = await createVapidJwt(
+          audience,
+          VAPID_SUBJECT,
+          VAPID_PUBLIC_KEY,
+          VAPID_PRIVATE_KEY,
+        );
+        const encryptedBody = await encryptWebPushPayload(
+          bodyStr,
+          sub.p256dh,
+          sub.auth,
+        );
 
-    await Promise.all(
-      subs.map(async (sub) => {
-        try {
-          await webpush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: { p256dh: sub.p256dh, auth: sub.auth },
-            },
-            bodyStr,
-          );
+        const resp = await fetch(sub.endpoint, {
+          method: "POST",
+          headers: {
+            Authorization: `vapid t=${jwt}, k=${VAPID_PUBLIC_KEY}`,
+            "Content-Type": "application/octet-stream",
+            "Content-Encoding": "aes128gcm",
+            TTL: "86400",
+          },
+          body: encryptedBody as BodyInit,
+        });
+
+        if (resp.status >= 200 && resp.status < 300) {
           sent += 1;
-        } catch (err) {
-          const statusCode = (err as { statusCode?: number })?.statusCode;
-          if (statusCode === 404 || statusCode === 410) {
-            staleIds.push(sub.id);
-          }
+        } else if (resp.status === 404 || resp.status === 410) {
+          staleIds.push(sub.id);
+          failed += 1;
+          lastError = `HTTP ${resp.status} (subscription kedaluwarsa, dihapus)`;
+        } else {
+          failed += 1;
+          const text = await resp.text().catch(() => "");
+          lastError = `HTTP ${resp.status}: ${text.slice(0, 120)}`;
         }
-      }),
-    );
+      } catch (err) {
+        failed += 1;
+        lastError = err instanceof Error ? err.message : String(err);
+      }
+    }),
+  );
 
-    if (staleIds.length > 0) {
-      await sb.from("push_subscriptions").delete().in("id", staleIds);
-    }
-    return { configured: true, sent };
-  } catch {
-    return { configured: true, sent: 0 };
+  if (staleIds.length > 0) {
+    await sb.from("push_subscriptions").delete().in("id", staleIds);
   }
+
+  return {
+    configured: true,
+    total_subs: subs.length,
+    sent,
+    failed,
+    last_error: lastError,
+  };
 }
 
 const RATE_LIMIT_MAX = 8;
@@ -1707,6 +1926,16 @@ Deno.serve(async (req: Request) => {
         if (error) throw new Error("Gagal menghapus materi kegiatan.");
         const data = await buildAdminPayload(sb);
         return jsonResponse(req, { ok: true, data });
+      }
+
+      case "testPush": {
+        await requireAdmin(sb, req, d);
+        const pushRes = await sendPushNotificationToAll(sb, {
+          title: "Tes Notifikasi Arthavira XV",
+          body: "Notifikasi push PWA berhasil aktif di perangkat ini!",
+          url: APP_URL ? APP_URL.split(",")[0].trim() : "/",
+        });
+        return jsonResponse(req, { ok: true, data: pushRes });
       }
 
       case "getVapidPublicKey": {
