@@ -227,7 +227,8 @@ export type ApiAction =
   | 'unsubscribePush'
   | 'testPush'
   | 'setAvatar'
-  | 'uploadAvatar';
+  | 'uploadAvatar'
+  | 'publicLeaderboard';
 
 export interface ApiActionMap {
   masuk: {
@@ -326,6 +327,16 @@ export interface ApiActionMap {
       base64: string;
     };
     res: AnggotaData;
+  };
+  publicLeaderboard: {
+    req: Record<string, never>;
+    res: {
+      periode: string;
+      total_kegiatan: number;
+      total_anggota: number;
+      items: LeaderboardItem[];
+      updated_at: string;
+    };
   };
   hapusKegiatan: {
     req: { password: string; id: string };

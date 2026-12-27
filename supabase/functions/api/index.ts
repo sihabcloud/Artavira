@@ -1938,6 +1938,37 @@ Deno.serve(async (req: Request) => {
         return jsonResponse(req, { ok: true, data: pushRes });
       }
 
+      case "publicLeaderboard": {
+        const lb = await computeLeaderboard(sb);
+        // Publik tidak pernah menerima NIM demi privasi anggota
+        const items = lb.adminRows
+          .filter((row) => row.jumlah_hadir > 0 || row.total_bintang > 0)
+          .map((row, idx) => ({
+            peringkat: idx + 1,
+            nama: row.nama,
+            avatar_url: row.avatar_url ?? null,
+            total_bintang: row.total_bintang,
+            jumlah_hadir: row.jumlah_hadir,
+            kriteria: { ...row.kriteria },
+            rincian: { ...row.rincian },
+          }));
+
+        return jsonResponse(req, {
+          ok: true,
+          data: {
+            periode: PERIODE,
+            total_kegiatan: lb.totalKegiatan,
+            total_anggota: lb.adminRows.length,
+            items,
+            updated_at: new Date().toLocaleTimeString("id-ID", {
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: "Asia/Jakarta",
+            }) + " WIB",
+          },
+        });
+      }
+
       case "getVapidPublicKey": {
         return jsonResponse(req, {
           ok: true,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LoginView } from './components/LoginView';
+import { LandingPage } from './components/LandingPage';
 import { AnggotaView } from './components/AnggotaView';
 import { AdminView } from './components/AdminView';
 import { PemateriView } from './components/PemateriView';
@@ -86,6 +87,7 @@ function AppContent() {
     parseHashRoute(window.location.hash)
   );
   const [session, setSession] = useState<SessionState>(() => loadSavedSession());
+  const [showLogin, setShowLogin] = useState<boolean>(false);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -161,15 +163,30 @@ function AppContent() {
     );
   }
 
+  if (!showLogin) {
+    return <LandingPage onGoToLogin={() => setShowLogin(true)} />;
+  }
+
   return (
-    <LoginView
-      onAnggotaSuccess={(nim, pin, data, remember) =>
-        updateSession({ role: 'anggota', nim, pin, data, remember })
-      }
-      onAdminSuccess={(password, data, remember) =>
-        updateSession({ role: 'admin', password, data, remember })
-      }
-    />
+    <div className="relative">
+      <div className="fixed left-4 top-4 z-30">
+        <button
+          type="button"
+          onClick={() => setShowLogin(false)}
+          className="rounded-full border border-slate-200 bg-white/95 px-3.5 py-1.5 text-xs font-bold text-navy shadow-sm backdrop-blur transition-colors hover:bg-navy hover:text-white"
+        >
+          &larr; Beranda
+        </button>
+      </div>
+      <LoginView
+        onAnggotaSuccess={(nim, pin, data, remember) =>
+          updateSession({ role: 'anggota', nim, pin, data, remember })
+        }
+        onAdminSuccess={(password, data, remember) =>
+          updateSession({ role: 'admin', password, data, remember })
+        }
+      />
+    </div>
   );
 }
 
