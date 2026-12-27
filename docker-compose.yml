@@ -1,0 +1,12 @@
+services:
+  absensi-arthavira:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+        VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+    container_name: absensi-arthavira
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:80"
